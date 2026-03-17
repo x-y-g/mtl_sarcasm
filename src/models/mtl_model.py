@@ -1,9 +1,97 @@
 import torch
 import torch.nn as nn
-
+import torch.nn.functional as F
 # ==========================================
 # 共享的多任务预测头 (Sarcasm & Certainty)
 # ==========================================
+
+# proposed new model: CueSupervisedGatingModel
+# what does it do?
+# 1. project each modality into a shared hidden space
+# 2. Compute one sarcasm logit per modality
+# 3. Compute a modality-level gate
+# 4. Fuse modality logits using the gate
+# 5. Return: cls_logits, alpha
+
+class CueSupervisedGatingModel(nn.Module):
+    """
+    Proposed model:
+    - modality-level gating
+    - outputs sarcasm logit + gate weights alpha
+    """
+
+    def __init__(self, embed_dim=768, hidden_dim=256, dropout=0.3):
+        super().__init__()
+
+        # modality projections
+        self.text_proj = nn.Sequential(
+            nn.Linear(embed_dim, hidden_dim),
+            nn.BatchNorm1d(hidden_dim),
+            nn.ReLU(),
+            nn.Dropout(dropout)
+        )
+        self.audio_proj = nn.Sequential(
+            nn.Linear(embed_dim, hidden_dim),
+            nn.BatchNorm1d(hidden_dim),
+            nn.ReLU(),
+            nn.Dropout(dropout)
+        )
+        self.video_proj = nn.Sequential(
+            nn.Linear(embed_dim, hidden_dim),
+            nn.BatchNorm1d(hidden_dim),
+            nn.ReLU(),
+            nn.Dropout(dropout)
+        )
+
+        # modality-specific sarcasm experts
+        self.text_head = nn.Linear(hidden_dim, 1)
+        self.audio_head = nn.Linear(hidden_dim, 1)
+        self.video_head = nn.Linear(hidden_dim, 1)
+
+        # gate network: outputs modality weights alpha over [T, A, V]
+        self.gate_net = nn.Sequential(
+            nn.Linear(hidden_dim * 3, hidden_dim),
+            nn.ReLU(),
+            nn.Dropout(dropout),
+            nn.Linear(hidden_dim, 3)
+        )
+
+    def forward(self, features):
+        T = features["text"]    # [B, 768]
+        A = features["audio"]   # [B, 768]
+        V = features["video"]   # [B, 768]
+
+        # project to shared hidden space
+        T_h = self.text_proj(T)   # [B, H]
+        A_h = self.audio_proj(A)
+        V_h = self.video_proj(V)
+
+        # modality-specific sarcasm logits
+        z_t = self.text_head(T_h).squeeze(-1)   # [B]
+        z_a = self.audio_head(A_h).squeeze(-1)
+        z_v = self.video_head(V_h).squeeze(-1)
+
+        # modality-level gate
+        gate_input = torch.cat([T_h, A_h, V_h], dim=-1)   # [B, 3H]
+        gate_logits = self.gate_net(gate_input)           # [B, 3]
+        alpha = F.softmax(gate_logits, dim=-1)            # [B, 3]
+
+        # weighted fusion of modality logits
+        cls_logits = (
+            alpha[:, 0] * z_t +
+            alpha[:, 1] * z_a +
+            alpha[:, 2] * z_v
+        )  # [B]
+
+        return {
+            "cls_logits": cls_logits,
+            "alpha": alpha,
+            "z_t": z_t,
+            "z_a": z_a,
+            "z_v": z_v,
+        }
+
+
 class MultiTaskHeads(nn.Module):
     """
     统一的预测模块：接收融合后的特征，分流出分类和回归两个头。
@@ -141,3 +229,20 @@ class CrossAttentionMTLModel(nn.Module):
         cls_logits, reg_preds = self.heads(fused_feat)
         
         return cls_logits, reg_preds
+
+
+from src.models.mtl_model import CueSupervisedGatingModel
+import torch
+
+model = CueSupervisedGatingModel()
+
+features = {
+    "text": torch.randn(4, 768),
+    "audio": torch.randn(4, 768),
+    "video": torch.randn(4, 768),
+}
+
+out = model(features)
+print(out["cls_logits"].shape)   # expected: torch.Size([4])
+print(out["alpha"].shape)        # expected: torch.Size([4, 3])
+print(out["alpha"])

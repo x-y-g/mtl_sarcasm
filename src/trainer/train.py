@@ -10,9 +10,10 @@ from torch.optim import AdamW
 
 from src.data_loader.data_set import MultimodalSarcasmDataset
 from src.data_loader.data_set import create_stratified_datasets
-from src.models.mtl_model import GatingMTLModel, CrossAttentionMTLModel
+from src.models.mtl_model import GatingMTLModel, CrossAttentionMTLModel, CueSupervisedGatingModel
 from src.models.collabrative_gate import Speaker_Independent_Triple_Mode_without_Context
-from src.trainer.trainer import MTLTrainer
+#from src.trainer.trainer import MTLTrainer
+from src.trainer.trainer_mdf import MTLTrainer
 
 def set_seed(seed: int = 42):
     """固定所有的随机种子，确保实验可绝对复现"""
@@ -42,20 +43,30 @@ def parse_args():
     parser.add_argument("--ablate_video", action="store_true", help="Ablate (zero out) video modality")
 
     # 模型与架构
-    parser.add_argument("--model_type", type=str, default="gating", choices=["gating", "cross_attn", "collabrative"],
-                        help="Choose the fusion model architecture")
+    #parser.add_argument("--model_type", type=str, default="gating", choices=["gating", "cross_attn", "collabrative"],
+    #                    help="Choose the fusion model architecture")
+    parser.add_argument(
+        "--model_type",
+        type=str,
+        default="gating",
+        choices=["gating", "cross_attn", "collabrative", "cue_gating"],
+        help="Choose the fusion model architecture"
+    )
+    parser.add_argument("--use_certainty", action="store_true",
+                        help="Use certainty-aware BCE instead of hard BCE")
     parser.add_argument("--embed_dim", type=int, default=768, help="Feature dimension from extractors")
     
     # 训练超参数
     parser.add_argument("--batch_size", type=int, default=32, help="Training batch size")
     parser.add_argument("--lr", type=float, default=2e-5, help="Learning rate")
     parser.add_argument("--epochs", type=int, default=50, help="Number of training epochs")
-    parser.add_argument("--lambda_reg", type=float, default=0.1, help="Weight for the certainty regression loss")
-    parser.add_argument("--lambda_rat", type=float, default=0.1, help="Weight for the certainty modality loss")
+    #parser.add_argument("--lambda_reg", type=float, default=0.1, help="Weight for the certainty regression loss") # gate supervision weight
+    parser.add_argument("--lambda_gate", type=float, default=0.1, help="Weight for gate supervision loss")
+    #parser.add_argument("--lambda_rat", type=float, default=0.1, help="Weight for the certainty modality loss") # is now unused
     parser.add_argument("--weight_decay", type=float, default=1e-4, help="Weight decay for AdamW")
     
     # 数据集路径配置
-    parser.add_argument("--train_csv", type=str, default="raw_data.csv")
+    parser.add_argument("--train_csv", type=str, default="raw_data_cleaned.csv")
     parser.add_argument("--val_csv", type=str, default="data/processed/val.csv")
     parser.add_argument("--text_dir", type=str, default="processed_data/text_features")
     parser.add_argument("--audio_dir", type=str, default="processed_data/audio_features")
@@ -148,6 +159,8 @@ def main():
         model = CrossAttentionMTLModel(embed_dim=args.embed_dim)
     elif args.model_type == "collabrative":
         model = Speaker_Independent_Triple_Mode_without_Context()
+    elif args.model_type == "cue_gating":
+        model = CueSupervisedGatingModel(embed_dim=args.embed_dim)
     else:
         raise ValueError("Invalid model type")
 

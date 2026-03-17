@@ -1,0 +1,46 @@
+B0 — architecture only
+
+certainty: off
+
+gate: off
+
+python -m src.trainer.train \
+  --exp_name prop_B0_arch_only \
+  --model_type cue_gating \
+  --lambda_gate 0.0 \
+  --disable_wandb
+
+B1 — cue supervision only
+
+certainty: off
+gate: on
+
+python -m src.trainer.train \
+  --exp_name prop_B1_gate_only_0.5 \
+  --model_type cue_gating \
+  --lambda_gate 0.5 \
+  --disable_wandb
+
+B2 — certainty only
+
+certainty: on
+gate: off
+
+python -m src.trainer.train \
+  --exp_name prop_B2_cert_only \
+  --model_type cue_gating \
+  --lambda_gate 0.0 \
+  --use_certainty \
+  --disable_wandb
+
+B3 — full proposed
+
+certainty: on
+gate: on
+
+python -m src.trainer.train \
+  --exp_name prop_B3_full_s42 \
+  --model_type cue_gating \
+  --lambda_gate 0.1 \
+  --use_certainty \
+  --disable_wandb
